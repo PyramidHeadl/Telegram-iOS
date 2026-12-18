@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 360
 
     steps:
@@ -17,13 +17,14 @@ jobs:
       - name: Apply Voltgram patch
         run: git apply --whitespace=nowarn voltgram.patch
 
-      - name: Pick newest Xcode
+      - name: Select Xcode 27.1
         run: |
           ls -d /Applications/Xcode*.app
-          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          WANT=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_$WANT.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_$WANT.app/Contents/Developer"
+          fi
           xcodebuild -version
-          echo "Project asks for Xcode $(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')"
 
       - name: Free disk space
         run: |
