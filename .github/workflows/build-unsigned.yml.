@@ -1,0 +1,70 @@
+name: Build unsigned IPA (Voltgram)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 360
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Apply Voltgram patch
+        run: git apply --whitespace=nowarn voltgram.patch
+
+      - name: Pick newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          xcodebuild -version
+          echo "Project asks for Xcode $(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')"
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /Applications/Xcode_1*.app 2>/dev/null || true
+          df -h /
+
+      - name: Set own api_id / api_hash (optional secrets)
+        env:
+          API_ID: ${{ secrets.TG_API_ID }}
+          API_HASH: ${{ secrets.TG_API_HASH }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          p = "build-system/appstore-configuration.json"
+          c = json.load(open(p))
+          if os.environ.get("API_ID"):
+              c["api_id"] = os.environ["API_ID"]
+          if os.environ.get("API_HASH"):
+              c["api_hash"] = os.environ["API_HASH"]
+          json.dump(c, open(p, "w"), indent=2)
+          PY
+
+      - name: Build (fake codesigning, no certificates needed)
+        run: |
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber=1
+
+      - name: Collect IPA
+        run: |
+          mkdir -p out
+          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do cp "$f" out/; done
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voltgram-unsigned-ipa
+          path: out/Telegram.ipa
